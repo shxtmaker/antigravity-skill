@@ -1,111 +1,75 @@
 ---
 name: cn
 description: >-
-  Antigravity 简体中文汉化管理与一键重汉化技能。
-  当用户输入 /cn、发送界面截图要求完成/补全未汉化部分、询问如何汉化、
-  客户端升级后汉化失效需要重新汉化、检测当前汉化状态、排查界面英文残留或维护汉化词典时使用此技能。
-  Also triggered by the /cn slash command.
-metadata:
-  icon: translate
+  一键检查并维护 Antigravity 官方内置简体中文界面（免独立启动器方案：向 app.asar 的 dist/preload.js
+  注入最小标记块并在 app_storage.json 启用 enable-i18n，不修改 Antigravity.exe 与 language_server.exe），
+  默认不触发重启；支持 /cn restore 恢复默认英文界面。当用户输入 /cn、/cn restore，或要求检查、开启、修复、
+  恢复 Antigravity 内置中文界面时使用此技能。 Also triggered by the /cn slash command.
 ---
 
-# Antigravity 简体中文汉化管理与重汉化技能 (/cn)
+# Antigravity 内置中文界面管理 (`/cn`)
 
-本技能专用于管理 Antigravity 桌面客户端的简体中文本地化状态。当用户输入 `/cn` 或询问汉化相关问题时，提供自动诊断、重汉化指引、卸载还原及词典维护等完整支持。
+用于一键检查并维护 Antigravity 官方内置简体中文界面（免独立启动器方案，原版快捷方式直开即中文；仅在 `app.asar` 的 `dist/preload.js` 注入最小标记块并在 `app_storage.json` 启用 `enable-i18n`，不修改 `Antigravity.exe` 和 `language_server.exe`）。
+
+## 安全与执行边界
+
+- **严禁强杀或重启宿主进程**：在 Antigravity 会话内执行时，`/cn` 与 `/cn restore` **绝不**关闭或重启运行中的 `Antigravity.exe`；若写入 `app.asar` 遇到文件占用（`EBUSY` / `EPERM`，退出码 `2`），必须如实报告，请用户手动完全退出 Antigravity（含系统托盘退出）后双击 [apply_cn.cmd](./scripts/apply_cn.cmd) 或 [restore_cn.cmd](./scripts/restore_cn.cmd)。
+- **不破坏二进制签名与共存补丁**：严禁修改 `Antigravity.exe`、`language_server.exe`；对 `dist/preload.js` 仅增删 `// --- Antigravity Native ZH-CN Injection Start ---` 至 `End ---` 标记块，保留 `antigravity-context-viewer` 等其他注入不受影响。
+- **自动备份**：首次写入前自动备份 `app_storage.json` 至 `app_storage.json.bak-pre-zh`，并备份当前版本 `app.asar` 至 `%LOCALAPPDATA%\AntigravityNativeZh\app.asar.v<version>.bak`。
+
+## 子命令约定
+
+- `/cn`：一键检查并确保 `app.asar` 内置中文补丁与 `app_storage.json` 的 `enable-i18n` 已就绪（若未安装或被客户端更新覆盖则自动写入），**不触发重启**。
+- `/cn restore`（兼容 `/cn 恢复` / `/cn en`）：剥离 `app.asar` 中的内置中文标记块并移除 `app_storage.json` 中的 `enable-i18n`（保留其他设置），恢复原版英文界面，**不触发重启**。
 
 ---
 
-## 🚀 快速执行工作流
+## 执行流程
 
-当用户输入 `/cn` 或发送界面截图要求补全未汉化文案时，请按以下标准流程执行（若已明确提供未汉化截图，可在完成第一步状态确认后直接进入第三步词典补全）：
+### 第一步：状态诊断
 
-### 第一步：执行状态自检
+运行诊断脚本 [check_cn_status.ps1](./scripts/check_cn_status.ps1)（默认位于全局技能目录 `%USERPROFILE%\.gemini\config\skills\cn\scripts\`，或当前技能所在相对路径）：
 
-首先在后台执行配套的环境诊断脚本，快速获取当前系统的真实汉化状态：
-
-```bash
-node scripts/status.js
+```powershell
+pwsh -NoProfile -ExecutionPolicy Bypass -File "$env:USERPROFILE\.gemini\config\skills\cn\scripts\check_cn_status.ps1"
 ```
-*(若在全局配置目录中调用，请定位至本技能目录执行或指定 `scripts/status.js` 的绝对路径)*
 
-该脚本会返回：
-1. **客户端安装路径**（Windows / macOS / Linux 跨平台适配）。
-2. **核心文件 `app.asar` 状态**：
-   - `已汉化 (Localized)`：已被汉化引擎安全注入。
-   - `官方原版英文 (Official English)`：未注入汉化或刚被官方升级覆盖。
-3. **备份文件状态**：是否存在 `app.asar.backup`。
-4. **客户端运行状态**：当前是否有 Antigravity 正在运行。
-5. **本地汉化仓库与词典状态**：`dicts/*.json` 语法校验与词条总数。
+核对以下字段：
+1. `host`：Antigravity 版本、`language_server.exe` 是否含 `i18n/zh-CN.json`、`Antigravity.exe` 与 `language_server.exe` 数字签名是否为 `Valid`。
+2. `patch`：`asarPatched`（`dist/preload.js` 是否已注入标记块）、`contextViewerPresent`（是否共存 `antigravity-context-viewer`）、`backupExists`。
+3. `storage`：`app_storage.json` 备份与 `enableI18n` 状态。
+4. `live`：当前是否有运行中的 `Antigravity.exe`。
 
 ---
 
-### 第二步：根据诊断结果提供针对性方案
+### 第二步：决策与执行
 
-#### 场景 1：客户端更新后汉化失效 / 首次安装汉化 (`OFFICIAL_ENGLISH`)
-- **原因分析**：官方客户端在版本升级时会自动下载并替换 `resources/app.asar`，导致原本注入的汉化补丁被官方英文原版覆盖。
-- **安全规范（极其重要）**：
-  > [!IMPORTANT]
-  > 由于操作系统（尤其 Windows）在客户端运行期间会锁定 `app.asar` 文件，且汉化注入引擎包含结束进程逻辑，**严禁在当前运行中的 AI 会话内直接由代理强制执行 `node localization_engine.js`**，否则会导致 Antigravity 立即闪退、当前会话丢失。
-- **用户操作指引**：
-  1. 保存当前工作并**彻底退出 Antigravity 客户端**（检查系统托盘确保已完全退出）。
-  2. 打开本地汉化仓库目录（默认位于 `~/.gemini/antigravity/scratch/antigravity-desktop-cn`）。
-  3. 运行对应的官方安装入口：
-     - **Windows**：双击运行 **`双击安装中文汉化.bat`**
-     - **macOS**：双击运行 **`双击安装中文汉化.command`** 或在终端执行 `./install.sh`
-     - **Linux**：在终端执行 `./install.sh`
-  4. 按终端提示按回车选择默认推荐（保留英文 `Antigravity` 品牌标识），等待注入完成提示后重新启动客户端即可。
-
----
-
-#### 场景 2：汉化处于已激活状态 (`LOCALIZED`)
-- 告知用户当前客户端汉化补丁正常运行。
-- 如果用户是在某些特定页面遇到了未汉化的英文（漏译或官方新增功能），进入**第三步：词典维护流程**。
-
----
-
-#### 场景 3：用户需要卸载还原官方英文
-- 指导用户在完全退出 Antigravity 客户端后，运行对应的还原脚本：
-  - **Windows**：双击运行 **`双击卸载还原官方英文.bat`**
-  - **macOS**：双击运行 **`双击卸载还原官方英文.command`**
-  - **Linux / macOS 终端**：运行 `./uninstall.sh`
-
----
-
-## 📖 第三步：特定页面/截图未汉化文案排查与词典维护
-
-当用户反馈某个界面（例如设置页、插件市场、MCP 等）存在英文残留，或直接发送截图要求"完成翻译未完成部分"时，按以下 5 步标准流水线处理：
-
-1. **逐区提取原文并过滤非翻译项**：
-   - 完整扫描截图主面板与侧边栏（含底部按钮、次级标签与分段选项），提取纯静态产品 UI 文案。
-   - **主动跳过白名单内容**（详见 [词典维护规范](./references/dictionary_guide.md)）：工作区/项目名、账号姓名与邮箱、字体名（如 `Google Sans`）、字号（如 `14px`）、色值（如 `#070708`）、本地路径（如 `C:\Users\...\Downloads`）及嵌入式品牌/模型专有名词（如 `Antigravity`、`Gemini Live`）。
-2. **术语对齐与跨词典查重**：
-   - 在编辑词典前，先检索现有 `dicts/*.json` 确认规范译法并排查重复键或 `lowerMap` 大小写碰撞：
-     ```bash
-     node scripts/check_dicts.js --search "<关键词>"
+1. **若 `host.hasZhCnJson` 为 `false`**：
+   - 停止写入并向用户报告当前客户端版本未内含 `i18n/zh-CN.json`。
+2. **若为 `/cn`（检查并启用/修复）**：
+   - 若 `patch.asarPatched` 为 `true` 且 `storage.enableI18n` 为 `true`：
+     - **无需重复改写 `app.asar`**，直接汇报已就绪（若窗口仍为英文，提示手动完全退出并重新打开原版 Antigravity 生效）。
+   - 否则执行写入：
+     ```powershell
+     node "$env:USERPROFILE\.gemini\config\skills\cn\scripts\patch_asar_cn.mjs" install
      ```
-3. **选择归属词典并 1:1 录入**（详细规范参见 [词典维护规范](./references/dictionary_guide.md)）：
-   - `dicts/v2.24.0.json`：主界面、对话流卡片、通用控件。
-   - `dicts/common.json`：全局高频通用按钮与基础操作短语。
-   - `dicts/page_settings.json`：偏好设置面板（通用、外观、浏览器、模型、快捷键、通知等）。
-   - `dicts/page_mcp_knowledge.json`：MCP 与知识库。
-   - `dicts/page_agents.json`：Agent 角色与智能体列表。
-   - `dicts/page_workspaces.json`：工作区与分支管理。
-   - `dicts/marketplace_plugins.json`：插件市场卡片。
-   - **核心红线**：
-     - **标点 1:1 对齐**：英文是什么标点，译文必须严格使用对应半角标点（严禁将英文句号 `.` 换成中文句号 `。` 或漏掉）。
-     - **通配单字禁令**：严禁在字典中录入与命令或技能同名的孤立通配单字（如 `"Automation"`、`"Plugin"`、`"Command"`、`"Branch"`、`"Folder"`）。
-     - **动态文本**：包含动态计数、时长、文件名的文案必须走 `localization_engine.js` 正则捕获。
-4. **脚本化全量质量校验**：
-   ```bash
-   node scripts/check_dicts.js
-   ```
-   自动校验全部词典的 JSON 语法、新增重复键、`lowerMap` 冲突、标点 1:1 对齐与通配单字禁令。**严禁**在开发修改字典时引入或执行 `localization_engine.js`，防止误杀正在运行的进程。
-5. **安全重注入生效指引**：
-   - 若诊断报告显示客户端正在运行，向用户汇报新增词条范围与校验结果，并指引其**彻底退出 Antigravity 客户端后**双击运行官方安装脚本（如 `双击安装中文汉化.bat`）重新注入使改动生效。
+     - 退出码 `0`：写入与 SHA256 校验通过，提示手动完全退出并重开原版 Antigravity 生效。
+     - 退出码 `2`（`locked: true` / `EBUSY`）：说明当前运行中的 `Antigravity.exe` 锁定了 `app.asar`；如实告知用户先手动完全退出 Antigravity（含系统托盘），再双击 [apply_cn.cmd](./scripts/apply_cn.cmd) 或运行上述 `node` 命令即可完成写入。
+3. **若为 `/cn restore`（恢复默认英文）**：
+   - 若 `patch.asarPatched` 为 `false` 且 `storage.enableI18n` 为 `false`：
+     - 无需改写，直接汇报已处于默认英文配置。
+   - 否则执行恢复：
+     ```powershell
+     node "$env:USERPROFILE\.gemini\config\skills\cn\scripts\patch_asar_cn.mjs" restore
+     ```
+     - 退出码 `0`：已剥离标记块并清理 `enable-i18n`，提示手动完全退出并重开原版 Antigravity 恢复英文界面。
+     - 退出码 `2`（`locked: true` / `EBUSY`）：告知用户先完全退出 Antigravity（含系统托盘），再双击 [restore_cn.cmd](./scripts/restore_cn.cmd) 或运行上述 `node` 命令完成恢复。
 
 ---
 
-## 🛡️ 核心安全边界
+### 第三步：汇报结果
 
-1. **绝不破坏用户私有内容**：不翻译已发送的聊天消息正文、代码、控制台终端输出、错误堆栈与环境变量。
-2. **保护 Git 文件属性**：Windows 下维护批处理脚本需严格保持 GBK/CP936 编码与 CRLF 换行；macOS/Linux 脚本保持 LF 换行与可执行权限位。
+用简体中文简洁列出：
+- 客户端版本、`i18n/zh-CN.json` 状态与二进制签名状态；
+- `app.asar` 补丁状态（`asarPatched`）、备份位置与 `app_storage.json` 状态；
+- 本次执行动作及下一步手动操作指引（不自动重启）。
