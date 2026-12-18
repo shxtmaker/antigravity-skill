@@ -276,7 +276,7 @@ function updateAppStorage(enable) {
     fs.copyFileSync(APP_STORAGE_PATH, backupPath);
   }
   if (!fs.existsSync(APP_STORAGE_PATH)) {
-    if (!enable) return { updated: false };
+    if (!enable) return { updated: false, changed: false };
     fs.mkdirSync(path.dirname(APP_STORAGE_PATH), { recursive: true });
     fs.writeFileSync(APP_STORAGE_PATH, '{}\n', 'utf8');
   }
@@ -290,11 +290,18 @@ function updateAppStorage(enable) {
     } catch {}
   }
 
+  // Skip disk write when app_storage.json is already in the desired state
   if (enable) {
+    if (overrides['enable-i18n'] === true && data[MIG_KEY] === 'true') {
+      return { updated: false, changed: false, flagValue: data[FLAG_KEY] };
+    }
     overrides['enable-i18n'] = true;
     data[FLAG_KEY] = JSON.stringify(overrides);
     data[MIG_KEY] = 'true';
   } else {
+    if (!Object.prototype.hasOwnProperty.call(overrides, 'enable-i18n')) {
+      return { updated: false, changed: false, flagValue: data[FLAG_KEY] ?? null };
+    }
     delete overrides['enable-i18n'];
     if (Object.keys(overrides).length === 0) {
       delete data[FLAG_KEY];
@@ -304,10 +311,33 @@ function updateAppStorage(enable) {
     }
   }
 
+  const payload = JSON.stringify(data, null, 2) + '\n';
   const tmp = `${APP_STORAGE_PATH}.tmp-${process.pid}-${Date.now()}`;
-  fs.writeFileSync(tmp, JSON.stringify(data, null, 2) + '\n', 'utf8');
-  fs.renameSync(tmp, APP_STORAGE_PATH);
-  return { updated: true, flagValue: data[FLAG_KEY] ?? null };
+  fs.writeFileSync(tmp, payload, 'utf8');
+  let renamed = false;
+  let lastErr = null;
+  for (let i = 0; i < 6; i++) {
+    try {
+      fs.renameSync(tmp, APP_STORAGE_PATH);
+      renamed = true;
+      break;
+    } catch (err) {
+      lastErr = err;
+      const code = err?.code || '';
+      if (code !== 'EPERM' && code !== 'EBUSY' && code !== 'EACCES') break;
+      Atomics.wait(new Int32Array(new SharedArrayBuffer(4)), 0, 0, 100 * (i + 1));
+    }
+  }
+  if (!renamed) {
+    try { if (fs.existsSync(tmp)) fs.unlinkSync(tmp); } catch {}
+    // Fallback to in-place write when Windows AV/indexer briefly blocks atomic rename
+    try {
+      fs.writeFileSync(APP_STORAGE_PATH, payload, 'utf8');
+    } catch {
+      throw lastErr;
+    }
+  }
+  return { updated: true, changed: true, flagValue: data[FLAG_KEY] ?? null };
 }
 
 function getStorageStatus() {

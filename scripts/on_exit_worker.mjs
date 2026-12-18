@@ -70,11 +70,11 @@ async function main() {
       return;
     }
 
-    await sleep(700);
+    await sleep(1000);
     writeLog(`Detected Antigravity exited. Executing patch_asar_cn.mjs ${action} ...`);
 
     let applied = false;
-    for (let attempt = 1; attempt <= 5; attempt++) {
+    for (let attempt = 1; attempt <= 8; attempt++) {
       try {
         const out = execFileSync(process.execPath, [patcherPath, action], {
           encoding: 'utf8',
@@ -87,7 +87,8 @@ async function main() {
         const code = err?.status ?? -1;
         const detail = String(err?.stdout || err?.stderr || err?.message || '').replace(/\s+/g, ' ').trim();
         writeLog(`Attempt ${attempt} exitCode=${code}: ${detail}`);
-        if (code !== 2) break;
+        const retryable = code === 2 || /EPERM|EBUSY|EACCES/i.test(detail);
+        if (!retryable) break;
         await sleep(1000);
       }
     }
