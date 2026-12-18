@@ -13,7 +13,7 @@
 - **免独立启动器**：无需额外桌面快捷方式或后台常驻 CDP 守护进程，双击原版 Antigravity 图标即直接生效。
 - **最小化标记块注入**：仅在 `resources/app.asar` 内的 `dist/preload.js` 写入约 30 行带起止标记的代码，并在 `app_storage.json` 启用 `enable-i18n`；**不修改 `Antigravity.exe` 与 `language_server.exe`**（二者数字签名保持 `Valid`）。
 - **零外部依赖 & 兼容共存**：自带原生 Node.js ASAR 解析与重打包逻辑（自动重算 ASAR 头部 `SHA256` 完整性字段）；剥离时仅精确移除自身标记块，可与 `antigravity-context-viewer` 等其他 `app.asar` 插件共存。
-- **安全不强杀进程**：对话内执行 `/cn` 或 `/cn restore` 默认**绝不**强杀或重启正在运行的 Antigravity；如遇 Windows 文件锁定（`EBUSY`），提供退出后一键双击脚本。
+- **安全不强杀 & 退出后自动落盘**：对话内执行 `/cn` 或 `/cn restore` 默认**绝不**强杀或重启正在运行的 Antigravity；如遇 Windows 占用锁定（`EBUSY`），自动挂起一个一次性脱离后台任务（默认 30 分钟超时自退），待你正常完全退出客户端后 1 秒内**自动完成写入**，**无需手动点击 `.cmd` 文件**。
 
 ---
 
@@ -50,10 +50,11 @@ antigravity-translate-CN-skill/
 ├── README.md                  # 项目说明、汉化包来源与风险提示
 ├── SKILL.md                   # Antigravity 全局技能主指令（支持 /cn 与 /cn restore）
 └── scripts/
-    ├── check_cn_status.ps1    # 只读诊断脚本（版本、i18n/zh-CN.json、签名、补丁与配置状态）
+    ├── check_cn_status.ps1    # 只读诊断脚本（版本、i18n/zh-CN.json、签名、补丁与挂起任务状态）
     ├── patch_asar_cn.mjs      # 零依赖 ASAR 注入/状态检查/无损还原核心脚本
-    ├── apply_cn.cmd           # Windows 退出客户端后一键写入中文补丁脚本
-    └── restore_cn.cmd         # Windows 退出客户端后一键恢复默认英文脚本
+    ├── schedule_on_exit.ps1   # 脱离进程树的一次性「退出后自动落盘」脚本（免手动点 .cmd）
+    ├── apply_cn.cmd           # （备用）Windows 退出客户端后手动双击写入中文补丁脚本
+    └── restore_cn.cmd         # （备用）Windows 退出客户端后手动双击恢复默认英文脚本
 ```
 
 ---
@@ -72,19 +73,20 @@ git clone https://github.com/shxtmaker/antigravity-translate-CN-skill.git "$env:
 
 ## 使用方法
 
-### 1. 在 Antigravity 对话中使用斜杠命令
+### 1. 在 Antigravity 对话中使用斜杠命令（推荐，免手动点 `.cmd`）
 
-- **`/cn`**：一键检查客户端版本、`language_server.exe` 内嵌 `i18n/zh-CN.json`、二进制签名、`app.asar` 补丁状态与 `app_storage.json` 配置；若未安装或被客户端升级覆盖则尝试自动写入（**默认不触发重启**）。
+- **`/cn`**：一键检查客户端版本、`language_server.exe` 内嵌 `i18n/zh-CN.json`、二进制签名、`app.asar` 补丁状态与 `app_storage.json` 配置；若未安装或被客户端升级覆盖则自动写入（**默认不触发重启**）。
 - **`/cn restore`**（兼容 `/cn 恢复` / `/cn en`）：剥离 `app.asar` 中的内置中文标记块并移除 `app_storage.json` 中的 `enable-i18n`（保留其他用户配置），恢复默认英文界面（**默认不触发重启**）。
 
-### 2. Windows 文件占用（`EBUSY`）处理
+### 2. Windows 文件占用（`EBUSY`）的自动处理机制
 
-在 Windows 上，运行中的 `Antigravity.exe` 会锁定 `resources\app.asar`，导致会话内直接写入返回退出码 `2`（`EBUSY`）。此时只需：
-1. **完全退出所有 Antigravity 窗口**（务必右键右下角**系统托盘图标**选择退出）；
-2. 双击运行对应脚本：
-   - 启用内置中文：`%USERPROFILE%\.gemini\config\skills\cn\scripts\apply_cn.cmd`
-   - 恢复默认英文：`%USERPROFILE%\.gemini\config\skills\cn\scripts\restore_cn.cmd`
-3. 直接点击**原版「Antigravity」图标**重新打开即可生效。
+在 Windows 上，运行中的 `Antigravity.exe` 会锁定 `resources\app.asar`，导致会话内直接写入返回退出码 `2`（`EBUSY`）。此时 `/cn` 与 `/cn restore` 会自动调用 `schedule_on_exit.ps1`：
+1. 通过 WMI `Win32_Process.Create` 启动一个**脱离 Antigravity 进程树的一次性后台等待进程**（默认 30 分钟超时自动退出，不会强杀当前窗口，若重复触发会自动替换旧任务）；
+2. 待你方便时**正常完全退出所有 Antigravity 窗口**（务必右键右下角**系统托盘图标**选择退出）；
+3. 后台任务检测到进程完全退出后，在约 **1 秒内自动完成 `app.asar` 写入/还原**并立即退出（日志记录于 `%LOCALAPPDATA%\AntigravityNativeZh\on-exit.log`）；
+4. 直接点击**原版「Antigravity」图标**重新打开即可生效，全程无需手动找或双击任何 `.cmd` 文件。
+
+> 若超过 30 分钟仍未退出客户端，后台等待任务会自动退出不留驻；此时再执行一次 `/cn`，或退出客户端后直接双击备用脚本 `apply_cn.cmd` / `restore_cn.cmd` 即可。
 
 ### 3. 命令行直接调用
 

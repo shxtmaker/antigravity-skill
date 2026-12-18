@@ -5,6 +5,7 @@ $ErrorActionPreference = 'Stop'
 
 $scriptDir = Split-Path -Parent $MyInvocation.MyCommand.Path
 $patcherPath = Join-Path $scriptDir 'patch_asar_cn.mjs'
+$statePath = Join-Path $env:LOCALAPPDATA 'AntigravityNativeZh\pending-on-exit.json'
 
 function Invoke-PatcherStatus {
   $cmd = Get-Command node.exe -ErrorAction SilentlyContinue
@@ -53,6 +54,21 @@ $mainProcs = @(Get-CimInstance Win32_Process -Filter "Name='Antigravity.exe'" | 
   ($cmd -notmatch '--type=') -and ($cmd -notmatch '--import=') -and ($cmd -notmatch '--user-data-dir')
 })
 
+$pendingOnExit = $null
+if (Test-Path -LiteralPath $statePath) {
+  try {
+    $st = Get-Content -LiteralPath $statePath -Raw -Encoding UTF8 | ConvertFrom-Json
+    $alive = $false
+    if ($st.workerPid) {
+      $p = Get-Process -Id ([int]$st.workerPid) -ErrorAction SilentlyContinue
+      if ($p -and $p.ProcessName -match '^powershell') { $alive = $true }
+    }
+    if ($alive) {
+      $pendingOnExit = $st
+    }
+  } catch {}
+}
+
 $out = [ordered]@{
   host = [ordered]@{
     installDir      = $installDir
@@ -64,8 +80,9 @@ $out = [ordered]@{
     lsSignature     = $lsSig
     signaturesValid = ($exeSig -eq 'Valid' -and $lsSig -eq 'Valid')
   }
-  patch = $status.patch
-  storage = $status.storage
+  patch         = $status.patch
+  storage       = $status.storage
+  pendingOnExit = $pendingOnExit
   live = [ordered]@{
     running          = ($mainProcs.Count -gt 0)
     mainProcessCount = $mainProcs.Count
