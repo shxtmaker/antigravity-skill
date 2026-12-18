@@ -61,7 +61,7 @@ if (Test-Path -LiteralPath $statePath) {
     $alive = $false
     if ($st.workerPid) {
       $p = Get-Process -Id ([int]$st.workerPid) -ErrorAction SilentlyContinue
-      if ($p -and $p.ProcessName -match '^powershell') { $alive = $true }
+      if ($p -and $p.ProcessName -match '^(node|pwsh|powershell)') { $alive = $true }
     }
     if ($alive) {
       $pendingOnExit = $st

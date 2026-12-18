@@ -52,7 +52,8 @@ antigravity-translate-CN-skill/
 └── scripts/
     ├── check_cn_status.ps1    # 只读诊断脚本（版本、i18n/zh-CN.json、签名、补丁与挂起任务状态）
     ├── patch_asar_cn.mjs      # 零依赖 ASAR 注入/状态检查/无损还原核心脚本
-    ├── schedule_on_exit.ps1   # 脱离进程树的一次性「退出后自动落盘」脚本（免手动点 .cmd）
+    ├── schedule_on_exit.ps1   # 通过 WMI 拉起脱离进程树的「退出后自动落盘」入口脚本
+    ├── on_exit_worker.mjs     # 轻量 Node 后台等待进程（检测退出后自动写入并自退）
     ├── apply_cn.cmd           # （备用）Windows 退出客户端后手动双击写入中文补丁脚本
     └── restore_cn.cmd         # （备用）Windows 退出客户端后手动双击恢复默认英文脚本
 ```
