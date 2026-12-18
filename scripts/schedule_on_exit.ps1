@@ -21,6 +21,7 @@ if (-not (Test-Path -LiteralPath $patcherPath)) {
 $stateDir = Join-Path $env:LOCALAPPDATA 'AntigravityNativeZh'
 $statePath = Join-Path $stateDir 'pending-on-exit.json'
 $logPath = Join-Path $stateDir 'on-exit.log'
+$workerPath = Join-Path $stateDir 'on-exit-worker.ps1'
 
 function Escape-PsSingleQuoted([string]$Value) {
   return $Value.Replace("'", "''")
@@ -136,8 +137,7 @@ $workerScript = $workerTemplate.
   Replace('__STATE_PATH__', (Escape-PsSingleQuoted $statePath)).
   Replace('__LOG_PATH__', (Escape-PsSingleQuoted $logPath))
 
-$encoded = [Convert]::ToBase64String([System.Text.Encoding]::Unicode.GetBytes($workerScript))
-$cmdLine = "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -EncodedCommand $encoded"
+$cmdLine = "powershell.exe -NoProfile -NonInteractive -WindowStyle Hidden -ExecutionPolicy Bypass -File `"$workerPath`""
 
 if ($DryRun) {
   $tokens = $null
@@ -147,6 +147,7 @@ if ($DryRun) {
     dryRun            = $true
     action            = $Action
     timeoutMinutes    = $TimeoutMinutes
+    workerPath        = $workerPath
     statePath         = $statePath
     logPath           = $logPath
     commandLength     = $cmdLine.Length
@@ -169,6 +170,10 @@ if (Test-Path -LiteralPath $statePath) {
     }
   } catch {}
 }
+
+# Write worker script with UTF-8 BOM for Windows PowerShell 5.1 compatibility
+$utf8Bom = New-Object System.Text.UTF8Encoding($true)
+[System.IO.File]::WriteAllText($workerPath, $workerScript, $utf8Bom)
 
 $res = Invoke-CimMethod -ClassName Win32_Process -MethodName Create -Arguments @{ CommandLine = $cmdLine }
 if ($res.ReturnValue -ne 0) {
